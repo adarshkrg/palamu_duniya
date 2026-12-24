@@ -11,6 +11,13 @@ const UA = 'Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like G
 const SITE = 'https://www.palamuduniya.com';
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+async function wipe(url) {
+  const c = require('@libsql/client/web').createClient({ url });
+  const t = (await c.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%'")).rows;
+  await c.executeMultiple(`PRAGMA foreign_keys = OFF; ${t.map((r) => `DROP TABLE ${r.name};`).join(' ')}`);
+  c.close();
+}
+
 /** In-memory Blogger: OAuth, API v3 posts, and the public feed. `fail` makes the named step fail. */
 function fakeBlogger() {
   const b = { posts: new Map(), calls: [], fail: null, n: 100 };
@@ -50,16 +57,22 @@ function fakeBlogger() {
   return b;
 }
 
-async function start(env = {}) {
+async function start(env = {}, deps = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pd-'));
   const blogger = fakeBlogger();
   const pushed = [];
   const mails = [];
+  // TEST_LIBSQL_URL runs the suite over the network against a libSQL server, as on Turso.
+  const remote = process.env.TEST_LIBSQL_URL;
+  if (remote) await wipe(remote);
+  const pending = new Set();
   const cfg = loadConfig({
-    DATA_DIR: dir, PUBLIC_URL: 'http://localhost:1', SITE_URL: SITE, TRUST_PROXY: '1',
+    DATA_DIR: dir, TURSO_DATABASE_URL: remote || `file:${dir}/t.db`, PUBLIC_URL: 'http://localhost:1', SITE_URL: SITE, TRUST_PROXY: '1',
     BLOGGER_BLOG_ID: '42', BLOGGER_CLIENT_ID: 'c', BLOGGER_CLIENT_SECRET: 's', BLOGGER_REFRESH_TOKEN: 'r', VAPID_PUBLIC_KEY: 'pub', VAPID_PRIVATE_KEY: 'priv', ...env,
   });
-  const ctx = createApp(cfg, {
+  const ctx = await createApp(cfg, {
+    ...deps,
+    defer: (p) => { const q = p.catch(() => {}).finally(() => pending.delete(q)); pending.add(q); },
     fetch: blogger.fetch,
     sendPush: async (sub, payload) => {
       if (sub.endpoint.includes('gone')) throw Object.assign(new Error('gone'), { statusCode: 410 });
@@ -68,6 +81,7 @@ async function start(env = {}) {
     mailer: { enabled: true, send: async (to, subject, text) => { mails.push({ to, subject, text }); } },
   });
   const server = await new Promise((r) => { const s = ctx.app.listen(0, '127.0.0.1', () => r(s)); });
+  const settle = async () => { while (pending.size) await Promise.all(pending); await ctx.push.drain(); };
   const base = `http://127.0.0.1:${server.address().port}`;
 
   function client() {
@@ -89,8 +103,8 @@ async function start(env = {}) {
   }
   async function user(role, name, extra = {}) {
     const u = { email: `${name}@example.com`, mobile: null, district: 'पलामू', designation: 'जिला संवाददाता', status: 'active', ...extra };
-    const id = Number(ctx.db.prepare('INSERT INTO users (role, status, name, email, mobile, password_hash, district, designation, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(role, u.status, name, u.email, u.mobile, await hashPassword('password1'), u.district, u.designation, Date.now()).lastInsertRowid);
+    const { id } = await ctx.db.run('INSERT INTO users (role, status, name, email, mobile, password_hash, district, designation, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      role, u.status, name, u.email, u.mobile, await hashPassword('password1'), u.district, u.designation, Date.now());
     const c = client();
     if (u.status === 'active') await c.post('/api/auth/login', { identifier: u.email, password: 'password1' });
     return Object.assign(c, { id });
@@ -99,7 +113,7 @@ async function start(env = {}) {
     method: 'POST', headers: { origin, 'user-agent': ua, 'x-forwarded-for': ip }, body: JSON.stringify({ path: p, visitor }),
   }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
   const subscription = (name) => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${name}`, keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) } });
-  return { ...ctx, cfg, blogger, pushed, mails, base, client, user, hit, subscription, stop: () => { server.close(); server.closeAllConnections(); ctx.db.close(); fs.rmSync(dir, { recursive: true }); } };
+  return { ...ctx, cfg, blogger, pushed, mails, base, client, user, hit, subscription, settle, stop: async () => { server.close(); server.closeAllConnections(); await settle(); ctx.db.close(); fs.rmSync(dir, { recursive: true }); } };
 }
 const story = (o = {}) => ({ title: 'सड़क हादसा', summary: 'सार', body: '<p>पूरी खबर</p>', district: 'गढ़वा', category: 'अपराध', ...o });
 module.exports = { start, story, UA, SITE };

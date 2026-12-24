@@ -181,10 +181,25 @@ pages[''] = async () => {
 };
 
 /* ---------- Article editor ---------- */
+/** Shrinks photos on the phone first: quicker on mobile data, and hosts such as Vercel refuse uploads over 4.5 MB. */
+async function shrink(file) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(bmp, 0, 0, c.width, c.height);
+    const out = await new Promise((r) => { c.toBlob(r, 'image/jpeg', 0.85); });
+    return out && out.size < file.size ? out : file;
+  } catch { return file; } // a format this browser cannot open; the server may still manage
+}
 async function uploadImage(file) {
-  if (file.size > 15 * 1024 * 1024) throw new Error('फोटो 15 MB से छोटी होनी चाहिए।');
   toast('फोटो अपलोड हो रही है…');
-  const { url } = await api('POST', '/upload', file);
+  const small = await shrink(file);
+  if (small.size > 4 * 1024 * 1024) throw new Error('यह फोटो बहुत बड़ी है। JPG फोटो चुनें।');
+  const { url } = await api('POST', '/upload', small);
   toast('फोटो अपलोड हो गई।');
   return url;
 }

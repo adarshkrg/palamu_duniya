@@ -5,7 +5,7 @@ Adds web push, real view counts, and reporter/editor logins to palamuduniya.com.
 | Part | What it is |
 |---|---|
 | `theme/palamu-duniya-blogger-theme.xml` | The Blogger theme (v39). The first commit holds v38.2 as received, so `git log -p theme` shows every change. |
-| `server/` | A Node 22 + SQLite service for a subdomain such as `newsroom.palamuduniya.com`: logins, approvals, views, push. |
+| `server/` | A Node 22 service (SQLite file, or Turso in the cloud) for a subdomain such as `newsroom.palamuduniya.com`: logins, approvals, views, push. |
 
 Blogger cannot store view counts, hold logins, or host the service worker that web push needs, which is why there is a separate server. Approved stories are published to Blogger through its official API.
 
@@ -40,13 +40,26 @@ This does not change the site total, which already includes them.
 
 Everything is in the `newsroom-data` volume: `newsroom.db` and `uploads/`. **Published photos are served from `uploads/`, so losing it breaks images on live stories.** For a consistent copy of the database while running:
 
-    docker compose exec newsroom node -e "require('better-sqlite3')('/data/newsroom.db').backup('/data/backup.db')"
+    docker compose exec newsroom node -e "require('@libsql/client').createClient({url:'file:/data/newsroom.db'}).execute(\"VACUUM INTO '/data/backup.db'\")"
 
 ### Hosting without managing a server
 
 `render.yaml` sets the server up on [Render](https://render.com) (New → Blueprint) in place of the Docker steps. Create the first admin from the service's Shell tab: `node scripts/create-admin.js "Full Name" email@example.com`.
 
-Serverless hosts such as Vercel and Netlify do not work: the server keeps its database and photos on disk and runs timers for scheduled stories and push, and those hosts provide neither.
+### Hosting on Vercel
+
+The database goes to Turso and photos go to Vercel Blob; Vercel keeps nothing on disk.
+
+1. Import the repo and set **Root Directory** to `server`.
+2. Under **Storage**, connect a **Turso** database (sets `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`) and a **Blob** store with **public** access.
+3. Under **Settings → Environment Variables**, add `ADMIN_EMAIL` and `ADMIN_PASSWORD` (8+ characters) for the first login, the two `VAPID_...` keys, `VAPID_SUBJECT`, and the `BLOGGER_...` values. Add `PUBLIC_URL` once a custom domain is connected. Leave `TRUST_PROXY` and `DATA_DIR` unset.
+4. Redeploy. The first admin is created on the first visit; the password must then be changed.
+
+- **Schedules.** Vercel has no timers, so scheduled stories and queued push are processed whenever a reader or editor has a page open (pages call in every 30 seconds). With no visitors at all, they wait. For exact timing, have a free uptime pinger open `/api/cron` every minute, or on Vercel Pro change the schedule in `vercel.json` to `* * * * *`.
+- **Usage.** Those 30-second refreshes also count as function calls. Watch usage in the Vercel dashboard after launch.
+- **Plan.** Vercel's free Hobby plan is for non-commercial use only.
+- **Scripts** such as `import-views` run from your computer with the Turso values in `server/.env`.
+- **Backup** with `turso db shell <name> .dump`. Published photos are served from Blob, so do not delete that store.
 
 ## How it behaves
 

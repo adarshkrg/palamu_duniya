@@ -5,7 +5,7 @@
   "description": "Views, web push and newsroom backend for palamuduniya.com",
   "main": "src/index.js",
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env src/index.js",
@@ -16,7 +16,9 @@
     "import-views": "node --env-file-if-exists=.env scripts/import-views.js"
   },
   "dependencies": {
-    "better-sqlite3": "^13.2.0",
+    "@libsql/client": "^0.18.0",
+    "@vercel/blob": "^3.0.1",
+    "@vercel/functions": "^4.0.8",
     "express": "^5.3.0",
     "nodemailer": "^11.1.0",
     "sanitize-html": "^2.19.0",

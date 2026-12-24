@@ -33,21 +33,6 @@ function normalizeMobile(v) {
   return d;
 }
 
-/** Fixed-window in-memory limiter. take() returns false once `max` is exceeded. */
-class Limiter {
-  constructor() { this.m = new Map(); }
-  take(key, max, windowMs) {
-    const now = Date.now();
-    let e = this.m.get(key);
-    if (!e || e.until <= now) this.m.set(key, (e = { n: 0, until: now + windowMs }));
-    if (e.n >= max) return false;
-    e.n += 1;
-    return true;
-  }
-  clear(key) { this.m.delete(key); }
-  sweep() { const now = Date.now(); for (const [k, e] of this.m) if (e.until <= now) this.m.delete(k); }
-}
-
 const IST = 5.5 * 3600_000;
 const istDay = (ms = Date.now()) => new Date(ms + IST).toISOString().slice(0, 10);
 const istDayStart = (day) => Date.parse(`${day}T00:00:00+05:30`);
@@ -65,4 +50,4 @@ function toCsv(header, rows) {
 }
 const str = (v, max) => (typeof v === 'string' ? v.normalize('NFC').trim().slice(0, max) : '');
 
-module.exports = { HttpError, sha256, token, hashPassword, verifyPassword, normalizeEmail, normalizeMobile, Limiter, istDay, istDayStart, escapeHtml, toCsv, str };
+module.exports = { HttpError, sha256, token, hashPassword, verifyPassword, normalizeEmail, normalizeMobile, istDay, istDayStart, escapeHtml, toCsv, str };

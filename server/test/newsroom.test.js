@@ -3,6 +3,7 @@ const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const sharp = require('sharp');
 const { start, story, SITE } = require('./helpers');
+const { Push } = require('../src/push');
 
 describe('views', () => {
   let s;
@@ -13,8 +14,8 @@ describe('views', () => {
   });
   after(() => s.stop());
 
-  test('sync pages through the whole feed even when Blogger returns short pages', () => {
-    const rows = s.db.prepare('SELECT * FROM posts').all();
+  test('sync pages through the whole feed even when Blogger returns short pages', async () => {
+    const rows = await s.db.all('SELECT * FROM posts');
     assert.equal(rows.length, 5);
     assert.equal(rows[0].category, 'खेल');
     assert.equal(rows[0].district.normalize('NFC'), 'गढ़वा'.normalize('NFC'));
@@ -26,15 +27,20 @@ describe('views', () => {
     const again = await s.hit('/2026/12/a.html?m=1#x', { visitor });
     assert.deepEqual([again.counted, again.total], [false, 19199]);
     assert.equal((await s.hit('/2026/12/a.html')).posts['/2026/12/a.html'], 2, 'another reader on the same IP counts');
-    s.db.prepare('UPDATE view_seen SET expires_at = 0').run();
+    await s.db.run('UPDATE view_seen SET expires_at = 0');
     assert.equal((await s.hit('/2026/12/a.html', { visitor })).counted, true, 'counts again after the window');
+  });
+  test('simultaneous hits from one reader count once', async () => {
+    const visitor = 'visitor-bbbbbbbbbbbb';
+    const r = await Promise.all(Array.from({ length: 5 }, () => s.hit('/2026/12/d.html', { visitor })));
+    assert.equal(r.filter((x) => x.counted).length, 1);
   });
   test('ignores bots, unknown posts, junk paths and other origins', async () => {
     assert.equal((await s.hit('/2026/12/b.html', { ua: 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' })).counted, false);
     assert.equal((await s.hit('/2026/12/nope.html')).counted, false);
     assert.equal((await s.hit('/wp-admin')).counted, false);
     assert.equal((await s.hit('/2026/12/b.html', { origin: 'https://evil.example' })).status, 403);
-    assert.equal(s.views.counts(['/2026/12/b.html'])['/2026/12/b.html'], 0);
+    assert.equal((await s.views.counts(['/2026/12/b.html']))['/2026/12/b.html'], 0);
   });
   test('cycling visitor ids from one IP is capped', async () => {
     let n = 0;
@@ -42,11 +48,11 @@ describe('views', () => {
     assert.equal(n, s.cfg.viewIpCap);
   });
   test('home page counts towards the site only', async () => {
-    const before = s.views.total();
+    const before = await s.views.total();
     assert.equal((await s.hit('/')).total, before + 1);
   });
   test('a post published in Blogger moments ago is picked up on first view', async () => {
-    s.views.lastQuickSync = 0;
+    await s.db.run("DELETE FROM limits WHERE k = 'quick-sync'");
     s.blogger.posts = new Map([...s.blogger.posts].reverse());
     s.blogger.addLive('New', ['रांची'], 'fresh');
     s.blogger.posts = new Map([...s.blogger.posts].reverse());
@@ -61,7 +67,7 @@ describe('views', () => {
   });
   test('reports by period', async () => {
     const ed = await s.user('editor', 'ved');
-    s.db.prepare("UPDATE view_daily SET day = '2020-01-01' WHERE post_id = (SELECT id FROM posts WHERE path = '/2026/12/c.html')").run();
+    await s.db.run("UPDATE view_daily SET day = '2020-01-01' WHERE post_id = (SELECT id FROM posts WHERE path = '/2026/12/c.html')");
     const today = (await ed.get('/api/analytics?range=today')).data;
     assert.ok(!today.top.some((p) => p.path === '/2026/12/c.html'));
     const all = (await ed.get('/api/analytics?range=all')).data;
@@ -94,7 +100,7 @@ describe('accounts', () => {
   });
   test('registering cannot grant a role', async () => {
     await s.client().post('/api/auth/register', { ...reg, email: 'h@h.com', mobile: '9000000001', role: 'admin', status: 'active' });
-    const u = s.db.prepare("SELECT * FROM users WHERE email = 'h@h.com'").get();
+    const u = await s.db.get("SELECT * FROM users WHERE email = 'h@h.com'");
     assert.deepEqual([u.role, u.status], ['reporter', 'pending']);
   });
   test('reporters are refused every editor endpoint', async () => {
@@ -250,16 +256,24 @@ describe('editorial workflow', () => {
     assert.equal((await act(a, 'schedule', { scheduled_at: Date.now() - 1 })).status, 400);
     a = (await act(a, 'schedule', { scheduled_at: Date.now() + 60_000 })).data.article;
     await s.news.runSchedule();
-    assert.equal(s.news.get(a.id).status, 'scheduled');
+    assert.equal((await s.news.get(a.id)).status, 'scheduled');
     s.blogger.fail = 'POST new';
     await s.news.runSchedule(Date.now() + 61_000);
-    assert.equal(s.news.get(a.id).status, 'scheduled');
-    assert.equal(s.news.get(a.id).attempts, 1);
+    assert.equal((await s.news.get(a.id)).status, 'scheduled');
+    assert.equal((await s.news.get(a.id)).attempts, 1);
     s.blogger.fail = null;
     await s.news.runSchedule(Date.now() + 62_000);
-    assert.equal(s.news.get(a.id).status, 'scheduled', 'waits before retrying');
+    assert.equal((await s.news.get(a.id)).status, 'scheduled', 'waits before retrying');
     await s.news.runSchedule(Date.now() + 3600_000);
-    assert.equal(s.news.get(a.id).status, 'published');
+    assert.equal((await s.news.get(a.id)).status, 'published');
+  });
+  test('two instances running the schedule publish a due story once', async () => {
+    const a = await submit();
+    await act(a, 'schedule', { scheduled_at: Date.now() + 60_000 });
+    const count = s.blogger.posts.size;
+    await Promise.all([s.news.runSchedule(Date.now() + 61_000), s.news.runSchedule(Date.now() + 61_000)]);
+    assert.equal((await s.news.get(a.id)).status, 'published');
+    assert.equal(s.blogger.posts.size, count + 1);
   });
   test('queue filters', async () => {
     const q = async (x) => (await ed.get(`/api/articles?${new URLSearchParams(x)}`)).data;
@@ -304,7 +318,7 @@ describe('push', () => {
     }
   });
   test('broadcast by audience; dead subscriptions are dropped', async () => {
-    const send = async (audience) => { const r = await ed.post('/api/notifications', { title: 'T', url: `${SITE}/x`, audience }); await s.push.drain(); assert.equal(r.status, 201); return sent(); };
+    const send = async (audience) => { const r = await ed.post('/api/notifications', { title: 'T', url: `${SITE}/x`, audience }); await s.settle(); assert.equal(r.status, 201); return sent(); };
     assert.deepEqual(await send({ type: 'all' }), ['all', 'garhwa', 'ranchi', 'sport']);
     assert.equal((await ed.get('/api/notifications')).data.subscribers, 4);
     assert.deepEqual(await send({ type: 'district', value: 'रांची' }), ['all', 'ranchi', 'sport']);
@@ -316,7 +330,7 @@ describe('push', () => {
       let a = (await ed.post('/api/articles', story({ push_on_publish: on }))).data.article;
       a = (await ed.post(`/api/articles/${a.id}/submit`, {})).data.article;
       a = (await ed.post(`/api/articles/${a.id}/action`, { action: 'publish', version: a.version })).data.article;
-      await s.push.drain();
+      await s.settle();
       return a;
     };
     await make(false);
@@ -325,12 +339,18 @@ describe('push', () => {
     assert.deepEqual(sent(), ['all', 'garhwa']);
     a = (await ed.post(`/api/articles/${a.id}/action`, { action: 'archive', version: a.version })).data.article;
     await ed.post(`/api/articles/${a.id}/action`, { action: 'publish', version: a.version });
-    await s.push.drain();
+    await s.settle();
     assert.deepEqual(sent(), [], 'no second push');
+  });
+  test('parallel server instances never send the same notification twice', async () => {
+    await ed.post('/api/notifications', { title: 'P' });
+    const twin = new Push(s.db, s.cfg, s.push.send, () => {});
+    await Promise.all([s.settle(), twin.drain(), new Push(s.db, s.cfg, s.push.send, () => {}).drain()]);
+    assert.deepEqual(sent(), ['all', 'garhwa', 'ranchi', 'sport']);
   });
   test('delivery and click counts', async () => {
     await ed.post('/api/notifications', { title: 'T' });
-    await s.push.drain();
+    await s.settle();
     const [p] = s.pushed.splice(0);
     for (const type of ['delivered', 'clicked', 'clicked']) await s.client().post('/api/push/event', { n: p.n, s: p.s, type });
     await s.client().post('/api/push/event', { n: p.n, s: 'forged', type: 'clicked' });
@@ -339,7 +359,47 @@ describe('push', () => {
   });
   test('a rotated subscription keeps its preferences', async () => {
     await s.client().post('/api/push/rotate', { old: s.subscription('ranchi').endpoint, subscription: s.subscription('ranchi2') });
-    assert.deepEqual(s.push.prefs(s.subscription('ranchi2').endpoint).districts, ['रांची']);
-    assert.equal(s.push.prefs(s.subscription('ranchi').endpoint).subscribed, false);
+    assert.deepEqual((await s.push.prefs(s.subscription('ranchi2').endpoint)).districts, ['रांची']);
+    assert.equal((await s.push.prefs(s.subscription('ranchi').endpoint)).subscribed, false);
+  });
+});
+
+describe('Vercel', () => {
+  let s;
+  const saved = [];
+  before(async () => {
+    s = await start({ VERCEL: '1', VERCEL_URL: 'app-abc.vercel.app', VERCEL_PROJECT_PRODUCTION_URL: 'app.vercel.app', PUBLIC_URL: '', TRUST_PROXY: '',
+      BLOB_READ_WRITE_TOKEN: 't', ADMIN_EMAIL: 'boss@example.com ', ADMIN_PASSWORD: 'first-password' },
+    { blobPut: async (name) => { saved.push(name); return { url: `https://x.public.blob.vercel-storage.com/${name}` }; } });
+  });
+  after(() => s.stop());
+
+  test('first admin comes from the environment and must change the password', async () => {
+    const c = s.client();
+    const h = { origin: 'https://app-abc.vercel.app' };
+    const r = await c.post('/api/auth/login', { identifier: 'boss@example.com', password: 'first-password' }, h);
+    assert.equal(r.status, 200, 'login works on the deployment address too');
+    assert.equal(r.data.user.must_change, 1);
+    assert.match(r.headers.get('set-cookie'), /Secure/);
+    assert.equal((await c.post('/api/auth/logout', {}, { origin: 'https://evil.vercel.app' })).status, 403);
+  });
+  test('photos go to Blob and nothing else is accepted as a photo', async () => {
+    const r = await s.user('reporter', 'photo');
+    const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: 'red' } }).png().toBuffer();
+    const { data } = await r.post('/api/upload', png);
+    assert.equal(data.url, `https://x.public.blob.vercel-storage.com/${saved[0]}`);
+    assert.equal((await r.post('/api/articles', story({ image: data.url }))).status, 201);
+    assert.equal((await r.post('/api/articles', story({ image: 'https://other.public.blob.vercel-storage.com/media/x.jpg' }))).status, 400);
+  });
+  test('ordinary traffic publishes scheduled stories, with no timers', async () => {
+    const ed = await s.user('editor', 'sched');
+    let a = (await ed.post('/api/articles', story())).data.article;
+    a = (await ed.post(`/api/articles/${a.id}/submit`, {})).data.article;
+    await ed.post(`/api/articles/${a.id}/action`, { action: 'schedule', scheduled_at: Date.now() + 1000, version: a.version });
+    await s.db.run('UPDATE articles SET next_attempt_at = 1 WHERE id = ?', a.id);
+    await s.settle();
+    await s.db.run("DELETE FROM limits WHERE k LIKE 'tick|%'");
+    assert.equal((await s.client().get('/api/cron')).status, 200);
+    assert.equal((await s.news.get(a.id)).status, 'published');
   });
 });

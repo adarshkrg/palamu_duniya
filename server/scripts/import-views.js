@@ -11,15 +11,14 @@ const { Views, normalizePath } = require('../src/views');
   const file = process.argv[2];
   if (!file) throw new Error('Usage: npm run import-views -- views.csv');
   const cfg = loadConfig();
-  const db = openDb(cfg.dbFile, { baselineViews: cfg.baselineViews });
+  const db = await openDb(cfg);
   console.log(`Synced ${await new Views(db, cfg).sync()} posts from the site.`);
-  const set = db.prepare('UPDATE posts SET baseline_views = ? WHERE path = ?');
   let ok = 0;
   for (const line of fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const m = /^"?(.+?)"?\s*,\s*"?([\d,]+)"?\s*$/.exec(line);
     if (!m) { if (line.trim()) console.warn(`skipped: ${line}`); continue; }
     const p = normalizePath(m[1].replace(/^https?:\/\/[^/]+/, ''));
-    if (p && set.run(Number(m[2].replace(/,/g, '')), p).changes) ok += 1; else console.warn(`no such post: ${m[1]}`);
+    if (p && (await db.run('UPDATE posts SET baseline_views = ? WHERE path = ?', Number(m[2].replace(/,/g, '')), p)).changes) ok += 1; else console.warn(`no such post: ${m[1]}`);
   }
   console.log(`Updated ${ok} posts.`);
 })().catch((e) => { console.error(e.message); process.exit(1); });
