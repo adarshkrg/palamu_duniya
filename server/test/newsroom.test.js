@@ -403,3 +403,9 @@ describe('Vercel', () => {
     assert.equal((await s.news.get(a.id)).status, 'published');
   });
 });
+
+test('every dependency loads where require() of ES modules is off, as on some serverless hosts', () => {
+  const { execFileSync } = require('node:child_process');
+  execFileSync(process.execPath, ['--no-experimental-require-module', '-e', "require('./src/app'); require('./src/html').loadSanitizer().catch(() => process.exit(1)); require('@vercel/functions'); require('@vercel/blob'); require('@libsql/client/web')"],
+    { cwd: require('node:path').join(__dirname, '..'), stdio: 'pipe' });
+});

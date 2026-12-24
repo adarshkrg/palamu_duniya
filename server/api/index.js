@@ -1,13 +1,14 @@
 'use strict';
 // Vercel entry point. Pages in public/ are served by Vercel itself; vercel.json sends the rest here.
-const { waitUntil } = require('@vercel/functions');
-const { loadConfig } = require('../src/config');
-const { createApp } = require('../src/app');
 
 let started = null;
-function start() {
+async function start() {
+  // Loaded here rather than at the top, so that a module that fails to load is reported below.
+  const { waitUntil } = require('@vercel/functions');
+  const { loadConfig } = require('../src/config');
+  const { createApp } = require('../src/app');
   const cfg = loadConfig();
-  if (!cfg.dbUrl) return Promise.reject(Object.assign(new Error('Database is not connected. Add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in Vercel, then redeploy.'), { expose: true }));
+  if (!cfg.dbUrl) throw Object.assign(new Error('Database is not connected. Add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in Vercel, then redeploy.'), { expose: true });
   return createApp(cfg, { defer: (p) => waitUntil(p.catch((e) => console.error('background work failed:', e))) });
 }
 

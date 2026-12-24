@@ -13,6 +13,7 @@ const { Push } = require('./push');
 const { Blogger } = require('./blogger');
 const { Newsroom } = require('./newsroom');
 const { createStorage } = require('./storage');
+const { loadSanitizer } = require('./html');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
@@ -36,6 +37,7 @@ async function ensureAdmin(db, cfg) {
  * `deps.defer(promise)` keeps work alive after the response; serverless hosts need it.
  */
 async function createApp(cfg, deps = {}) {
+  await loadSanitizer();
   const db = await openDb(cfg);
   await ensureAdmin(db, cfg);
   const defer = deps.defer || ((p) => { p.catch((e) => console.error('background work failed:', e)); });
