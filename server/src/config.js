@@ -6,7 +6,7 @@ const origin = (u) => new URL(u).origin;
 
 function loadConfig(env = process.env) {
   const dataDir = path.resolve(env.DATA_DIR || path.join(__dirname, '..', 'data'));
-  const publicUrl = origin(env.PUBLIC_URL || 'http://localhost:3000');
+  const publicUrl = origin(env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || 'http://localhost:3000');
   const siteUrl = origin(env.SITE_URL || 'https://www.palamuduniya.com');
   return {
     port: int(env.PORT, 3000),

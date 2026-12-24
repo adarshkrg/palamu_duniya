@@ -42,6 +42,12 @@ Everything is in the `newsroom-data` volume: `newsroom.db` and `uploads/`. **Pub
 
     docker compose exec newsroom node -e "require('better-sqlite3')('/data/newsroom.db').backup('/data/backup.db')"
 
+### Hosting without managing a server
+
+`render.yaml` sets the server up on [Render](https://render.com) (New → Blueprint) in place of the Docker steps. Create the first admin from the service's Shell tab: `node scripts/create-admin.js "Full Name" email@example.com`.
+
+Serverless hosts such as Vercel and Netlify do not work: the server keeps its database and photos on disk and runs timers for scheduled stories and push, and those hosts provide neither.
+
 ## How it behaves
 
 - **Roles.** Reporters write and submit. Editors review, publish, send push, and manage reporters. Admins also manage editor accounts and settings.

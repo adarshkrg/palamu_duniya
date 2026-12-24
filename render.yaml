@@ -1,0 +1,30 @@
+# Render Blueprint: one always-on Node server with a permanent disk.
+# The disk needs a paid instance; free instances lose their files on every restart.
+services:
+  - type: web
+    name: palamu-duniya-newsroom
+    runtime: node
+    plan: starter
+    region: singapore
+    branch: claude/newsroom-upgrade
+    rootDir: server
+    buildCommand: npm ci
+    startCommand: node src/index.js
+    healthCheckPath: /healthz
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: DATA_DIR, value: /var/data }
+      - { key: TRUST_PROXY, value: "1" }
+      - { key: SITE_URL, value: https://www.palamuduniya.com }
+      - { key: BASELINE_VIEWS, value: "19198" }
+      # Add PUBLIC_URL when a custom domain is connected; until then the onrender.com address is used.
+      - { key: VAPID_PUBLIC_KEY, sync: false }
+      - { key: VAPID_PRIVATE_KEY, sync: false }
+      - { key: BLOGGER_CLIENT_ID, sync: false }
+      - { key: BLOGGER_CLIENT_SECRET, sync: false }
+      - { key: BLOGGER_REFRESH_TOKEN, sync: false }
+      - { key: BLOGGER_BLOG_ID, sync: false }
