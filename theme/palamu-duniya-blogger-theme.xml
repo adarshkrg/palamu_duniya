@@ -3683,7 +3683,7 @@ body#layout .section {
   <script type='text/javascript'>
   //<![CDATA[
   // Address of the newsroom server (views, push notifications, reporters). No slash at the end.
-  var PD_NEWSROOM = 'https://newsroom.palamuduniya.com';
+  var PD_NEWSROOM = 'https://palamuduniya-server.vercel.app';
 
   function pdEscape(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
