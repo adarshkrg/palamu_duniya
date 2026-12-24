@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ताज़ा खबरों की सूचना | पलामू दुनिया</title>
+  <meta name="theme-color" content="#b91c1c">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="top"><a class="brand" id="home" href="/"><img src="/icon-192.png" alt="" width="36" height="36"> पलामू दुनिया</a></header>
+  <main class="narrow">
+    <section class="card">
+      <h1>ताज़ा खबरें तुरंत पाएं</h1>
+      <p id="status" role="status">जाँच हो रही है…</p>
+      <div id="ios" hidden>
+        <p><strong>iPhone / iPad पर:</strong></p>
+        <ol><li>इस पेज को Safari में खोलें और नीचे <strong>Share</strong> बटन दबाएं।</li><li><strong>Add to Home Screen</strong> चुनें।</li><li>होम स्क्रीन से पलामू दुनिया खोलकर सूचना चालू करें।</li></ol>
+      </div>
+      <form id="form" hidden>
+        <details id="filters">
+          <summary>केवल चुनी हुई खबरें चाहिए? जिला या श्रेणी चुनें</summary>
+          <fieldset><legend>जिला</legend><div class="checks" id="districts"></div></fieldset>
+          <fieldset><legend>श्रेणी</legend><div class="checks" id="categories"></div></fieldset>
+        </details>
+        <p class="muted">कुछ न चुनने पर सभी खबरों की सूचना मिलेगी।</p>
+        <div class="row"><button class="btn primary" id="on" type="submit">सूचना चालू करें</button>
+        <button class="btn" id="off" type="button" hidden>सूचना बंद करें</button></div>
+      </form>
+    </section>
+    <section class="card"><h2>ताज़ा खबरें</h2><ul class="plain" id="latest"></ul></section>
+  </main>
+  <script src="/subscribe.js"></script>
+</body>
+</html>

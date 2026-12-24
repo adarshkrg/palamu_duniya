@@ -31,8 +31,8 @@
   <b:skin><![CDATA[
 /*
 -----------------------------------------------
-Theme Name   : Palamu Duniya Newsroom Pro v38
-Version      : 38.0 (Blogger Layouts v3 - Push Notification Opt-In Popup on Entry & Link Click)
+Theme Name   : Palamu Duniya Newsroom Pro v39
+Version      : 39.0 (Blogger Layouts v3 - Live view counts, web push and reporter profiles from the newsroom server)
 Website      : https://www.palamuduniya.com
 Description  : Responsive Hindi regional news portal theme with zero
                horizontal overflow, color-coded top-right category badges,
@@ -2601,17 +2601,16 @@ img[alt*="STUDENT'S LODGE" i] {
 }
 
 
-/* Push Notification Opt-In Modal */
+/* Push Notification Opt-In Prompt: a corner card that never blocks reading */
 .pd-push-backdrop {
   position: fixed;
-  inset: 0;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
   z-index: 9999;
-  background: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(3px);
   display: none;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
+  justify-content: flex-end;
+  pointer-events: none;
 }
 
 .pd-push-backdrop.is-open {
@@ -2619,16 +2618,31 @@ img[alt*="STUDENT'S LODGE" i] {
 }
 
 .pd-push-modal {
+  pointer-events: auto;
   width: 100%;
-  max-width: 420px;
+  max-width: 380px;
   background: var(--bg-card);
   color: var(--text-main);
   border: 1px solid var(--border-color);
   border-top: 4px solid var(--brand-red);
   border-radius: var(--radius-lg);
-  padding: 20px;
+  padding: 16px;
   box-shadow: 0 20px 45px rgba(15, 23, 42, 0.35);
   text-align: center;
+}
+
+/* The lead photo is stored in the story for feeds and sharing; the page already shows it as the hero. */
+.article-hero-wrap ~ .article-content .pd-lead-image {
+  display: none;
+}
+
+.post-views-badge[hidden] {
+  display: none !important;
+}
+
+.footer-newsroom-links a {
+  text-decoration: underline;
+  margin-right: 12px;
 }
 
 .pd-push-icon {
@@ -2686,14 +2700,6 @@ img[alt*="STUDENT'S LODGE" i] {
 .pd-push-later {
   background: var(--bg-subtle);
   color: var(--text-main);
-}
-
-.pd-push-status {
-  margin: 10px 0 0;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--brand-red);
-  min-height: 18px;
 }
 
 /* Comments Area */
@@ -3652,6 +3658,7 @@ body#layout .section {
       <div class='footer-bottom'>
         <div class='footer-copy-col'>
           <span>&#169; <span id='copyrightYear'>2026</span> <strong>पलामू दुनिया (palamuduniya.com)</strong> — सर्वाधिकार सुरक्षित।</span>
+          <span class='footer-newsroom-links'><a href='#' id='pdPushSettingsLink'>सूचना सेटिंग</a><a href='#' id='pdNewsroomLink'>संवाददाता / संपादक लॉगिन</a></span>
           <span class='footer-network-tag'>समाचार दुनिया मीडिया नेटवर्क • राज्य से राष्ट्र तक</span>
         </div>
         <button class='back-to-top-btn' onclick='window.scrollTo({top:0,behavior:"smooth"})' type='button'>&#8593; ऊपर जाएं</button>
@@ -3659,9 +3666,35 @@ body#layout .section {
     </div>
   </footer>
 
+  <!-- Push Notification Opt-In Popup -->
+  <div aria-hidden='true' aria-labelledby='pdPushTitle' class='pd-push-backdrop' id='pdPushBackdrop' role='dialog'>
+    <div class='pd-push-modal'>
+      <div class='pd-push-icon'>&#128276;</div>
+      <h3 class='pd-push-title' id='pdPushTitle'>ताज़ा खबरें तुरंत पाएं</h3>
+      <p class='pd-push-desc'>क्या आप पलामू, गढ़वा, लातेहार और झारखंड की ब्रेकिंग न्यूज़ के लिए पुश नोटिफिकेशन चालू करना चाहते हैं?</p>
+      <div class='pd-push-actions'>
+        <button class='pd-push-btn pd-push-allow' id='pdPushAllowBtn' type='button'>अनुमति दें</button>
+        <button class='pd-push-btn pd-push-later' id='pdPushLaterBtn' type='button'>बाद में</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Interactive Scripts (Dark Mode, Mobile Menu, Hindi Date, Color Badges, Legacy Cleanup, Working Breaking Ticker) -->
   <script type='text/javascript'>
   //<![CDATA[
+  // Address of the newsroom server (views, push notifications, reporters). No slash at the end.
+  var PD_NEWSROOM = 'https://newsroom.palamuduniya.com';
+
+  function pdEscape(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
+  }
+  function pdGet(path) {
+    return fetch(PD_NEWSROOM + '/api/public' + path).then(function(r) {
+      if (!r.ok) throw new Error('newsroom ' + r.status);
+      return r.json();
+    });
+  }
+
   (function() {
     // 1. Hindi Live Date & Copyright Year
     var dateEl = document.getElementById('hindi-live-date');
@@ -3914,33 +3947,35 @@ body#layout .section {
       }
     }
 
-    // 7. Working Breaking News Ticker via Blogger JSON Feed
-    window.renderPalamuTicker = function(json) {
+    // 7. Breaking News Ticker: stories flagged by editors first, then the latest from the Blogger feed
+    var tickerFlagged = [];
+    var tickerLatest = null;
+    function drawTicker() {
       var track = document.getElementById('breakingTickerTrack');
-      if (!track || !json || !json.feed || !json.feed.entry || !json.feed.entry.length) {
-        if (track) track.innerHTML = '<span class="ticker-item">पलामू दुनिया पर आपका स्वागत है — पलामू, गढ़वा व लातेहार की हर बड़ी खबर सबसे पहले।</span>';
-        return;
+      if (!track || (!tickerLatest && !tickerFlagged.length)) return;
+      var seen = {};
+      var html = '';
+      var all = tickerFlagged.concat(tickerLatest || []);
+      for (var i = 0; i < all.length && i < 12; i++) {
+        var key = normalizePostKey(all[i].url);
+        if (!all[i].title || seen[key]) continue;
+        seen[key] = true;
+        html += '<a class="ticker-item" href="' + pdEscape(all[i].url) + '">' + (i < tickerFlagged.length ? '&#9889; ' : '') + pdEscape(all[i].title) + '</a><span class="ticker-sep">&#9679;</span>';
       }
-      var items = [];
-      var entries = json.feed.entry;
+      track.innerHTML = html ? html + html : '<span class="ticker-item">पलामू दुनिया पर आपका स्वागत है — पलामू, गढ़वा व लातेहार की हर बड़ी खबर सबसे पहले</span>';
+    }
+    window.renderPalamuTicker = function(json) {
+      tickerLatest = [];
+      var entries = (json && json.feed && json.feed.entry) || [];
       for (var i = 0; i < entries.length; i++) {
-        var title = entries[i].title ? entries[i].title.$t : '';
-        var link = '#';
-        if (entries[i].link) {
-          for (var j = 0; j < entries[i].link.length; j++) {
-            if (entries[i].link[j].rel === 'alternate') {
-              link = entries[i].link[j].href;
-              break;
-            }
-          }
-        }
-        if (title) {
-          items.push('<a class="ticker-item" href="' + link + '">' + title + '</a><span class="ticker-sep">&#9679;</span>');
+        var links = entries[i].link || [];
+        for (var j = 0; j < links.length; j++) {
+          if (links[j].rel === 'alternate') tickerLatest.push({ title: entries[i].title ? entries[i].title.$t : '', url: links[j].href });
         }
       }
-      var html = items.join('');
-      track.innerHTML = html + html;
+      drawTicker();
     };
+    pdGet('/breaking').then(function(r) { tickerFlagged = r.items; drawTicker(); }).catch(function() {});
 
 
     // 8. Two-Column Taja Khabrein (Location-Wise & Category-Wise Live Feed Loader)
@@ -4007,6 +4042,10 @@ body#layout .section {
         if (e.media$thumbnail && e.media$thumbnail.url) {
           thumb = e.media$thumbnail.url.replace(/\/s72-c\//, '/w320-h220-p-k-no-nu/').replace(/=s72-c/, '=w320-h220-p-k-no-nu');
         }
+        if (thumb === FALLBACK_SVG_THUMB && e.content && e.content.$t) {
+          var firstImg = e.content.$t.match(/<img[^>]+src=["'](https:[^"']+)["']/i);
+          if (firstImg) thumb = firstImg[1];
+        }
         var dateStr = '';
         if (e.published && e.published.$t) {
           try {
@@ -4027,11 +4066,12 @@ body#layout .section {
           '</a>' +
           '<div>' +
             '<h4 class="taja-item-title"><a href="' + link + '">' + title + '</a></h4>' +
-            '<div class="taja-item-date">&#128197; ' + dateStr + '</div>' +
+            '<div class="taja-item-date">&#128197; ' + dateStr + ' <span class="post-views-badge" data-views-path="' + pdEscape(normalizePostKey(link)) + '" hidden title="कुल व्यूज"></span></div>' +
           '</div>' +
         '</article>';
       }
       box.innerHTML = html;
+      refreshViews();
     }
 
     var currentLocLabel = 'पलामू';
@@ -4210,33 +4250,19 @@ body#layout .section {
     totalPostsScript.src = '/feeds/posts/summary?alt=json-in-script&max-results=0&callback=pdTotalPostsCb';
     document.body.appendChild(totalPostsScript);
 
-    // 10b. Live Total Viewer synced from Blogger's Stats ("Total Visits") widget
-    function syncBloggerViewerStats() {
+    // 10b. Live Total Viewer from the newsroom server. If that is unreachable, use Blogger's own Stats widget.
+    function showTotalViews(n) {
       var viewerEl = document.getElementById('pdTotalViewerCount');
-      if (!viewerEl) return true;
+      if (viewerEl) viewerEl.textContent = formatIndianCount(n);
       var statsWidget = document.querySelector('.widget.Stats');
-      if (!statsWidget) return false;
-      var rawText = (statsWidget.textContent || '').replace(/[^0-9]/g, '');
-      if (rawText && rawText.length > 0) {
-        viewerEl.textContent = formatIndianCount(parseInt(rawText, 10));
-        statsWidget.classList.add('stats-mirrored');
-        return true;
-      }
-      return false;
+      if (statsWidget) statsWidget.classList.add('stats-mirrored');
     }
-
-    if (!syncBloggerViewerStats()) {
-      var statsAttempts = 0;
-      var statsTimer = setInterval(function() {
-        statsAttempts++;
-        if (syncBloggerViewerStats() || statsAttempts >= 25) {
-          clearInterval(statsTimer);
-          var viewerEl = document.getElementById('pdTotalViewerCount');
-          if (viewerEl && viewerEl.textContent === '--') {
-            viewerEl.textContent = '19,059+';
-          }
-        }
-      }, 300);
+    function showBloggerTotal() {
+      var viewerEl = document.getElementById('pdTotalViewerCount');
+      var statsWidget = document.querySelector('.widget.Stats');
+      if (!viewerEl || !statsWidget || viewerEl.textContent !== '--') return;
+      var rawText = (statsWidget.textContent || '').replace(/[^0-9]/g, '');
+      if (rawText) showTotalViews(parseInt(rawText, 10));
     }
 
 
@@ -4377,7 +4403,8 @@ body#layout .section {
       }
     }
 
-    // 12. Footer 24-District News Reporters (Edit name & photo URL for any district here)
+    // 12. Footer 24-District News Reporters. Approved reporters come from the newsroom server;
+    // the entries below are shown for districts that have none yet.
     var DEFAULT_REPORTER_AVATAR = 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2250%22%20fill%3D%22%231e293b%22%2F%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2237%22%20r%3D%2217%22%20fill%3D%22%23cbd5e1%22%2F%3E%3Cpath%20d%3D%22M20%2088c4-18%2017-27%2030-27s26%209%2030%2027z%22%20fill%3D%22%23cbd5e1%22%2F%3E%3C%2Fsvg%3E';
 
     var DISTRICT_REPORTERS = [
@@ -4408,20 +4435,29 @@ body#layout .section {
     ];
 
     var repGrid = document.getElementById('footerReportersGrid');
-    if (repGrid) {
-      var repHtml = '';
+    function drawReporters(approved) {
+      if (!repGrid) return;
+      var list = [];
       for (var rp = 0; rp < DISTRICT_REPORTERS.length; rp++) {
-        var r = DISTRICT_REPORTERS[rp];
+        var own = approved.filter(function(a) { return a.district === DISTRICT_REPORTERS[rp].district; });
+        list = list.concat(own.length ? own : [DISTRICT_REPORTERS[rp]]);
+      }
+      var repHtml = '';
+      for (var i = 0; i < list.length; i++) {
+        var r = list[i];
         var imgSrc = (r.photo && r.photo.indexOf('http') === 0) ? r.photo : DEFAULT_REPORTER_AVATAR;
-        repHtml += '<div class="reporter-card">' +
-          '<img alt="' + r.name + '" class="reporter-avatar" loading="lazy" src="' + imgSrc + '"/>' +
-          '<span class="reporter-district">' + r.district + '</span>' +
-          '<h4 class="reporter-name">' + r.name + '</h4>' +
-          '<span class="reporter-role">' + r.role + '</span>' +
-        '</div>';
+        var tag = r.url ? 'a' : 'div';
+        repHtml += '<' + tag + ' class="reporter-card"' + (r.url ? ' href="' + pdEscape(r.url) + '"' : '') + '>' +
+          '<img alt="' + pdEscape(r.name) + '" class="reporter-avatar" loading="lazy" src="' + pdEscape(imgSrc) + '"/>' +
+          '<span class="reporter-district">' + pdEscape(r.district) + '</span>' +
+          '<h4 class="reporter-name">' + pdEscape(r.name) + '</h4>' +
+          '<span class="reporter-role">' + pdEscape(r.role || r.designation || 'संवाददाता') + '</span>' +
+        '</' + tag + '>';
       }
       repGrid.innerHTML = repHtml;
     }
+    drawReporters([]);
+    pdGet('/reporters').then(function(r) { if (r.items.length) drawReporters(r.items); }).catch(function() {});
 
     var toggleRepBtn = document.getElementById('toggleReportersBtn');
     if (toggleRepBtn && repGrid) {
@@ -5771,28 +5807,58 @@ body#layout .section {
       }
     }
 
-    function getStableViews(key, shouldIncrement) {
-      var normKey = normalizePostKey(key);
-      var h = 0;
-      for (var i = 0; i < normKey.length; i++) {
-        h = ((h << 5) - h) + normKey.charCodeAt(i);
-        h |= 0;
+    // Fills every views badge on the page from the newsroom server.
+    // A badge stays hidden until there is a real number to show.
+    function applyViews(r) {
+      showTotalViews(r.total);
+      var badges = document.querySelectorAll('[data-views-path]');
+      for (var i = 0; i < badges.length; i++) {
+        var n = r.posts[badges[i].getAttribute('data-views-path')];
+        if (!n) continue;
+        badges[i].innerHTML = '&#128065; ' + formatIndianCount(n);
+        badges[i].hidden = false;
       }
-      var hashId = Math.abs(h);
-      var base = 180 + (hashId % 1420);
-      var storageKey = 'pd_views_' + hashId;
-      var extra = parseInt(localStorage.getItem(storageKey) || '0', 10) || 0;
-      if (shouldIncrement) {
-        var sessionGuard = 'pd_viewed_sess_' + hashId;
-        try {
-          if (!sessionStorage.getItem(sessionGuard)) {
-            extra += 1;
-            localStorage.setItem(storageKey, String(extra));
-            sessionStorage.setItem(sessionGuard, '1');
-          }
-        } catch (e) {}
-      }
-      return formatIndianCount(base + extra);
+      var single = document.querySelector('#singlePostViewsBadge .post-views-num');
+      var singleCount = r.posts[currentPagePath()];
+      if (single && singleCount !== undefined) single.textContent = formatIndianCount(singleCount);
+    }
+    function currentPagePath() {
+      var canonEl = document.getElementById('singlePostViewsBadge') && document.querySelector('link[rel="canonical"]');
+      return normalizePostKey(canonEl && canonEl.href ? canonEl.href : window.location.href);
+    }
+    function refreshViews() {
+      var paths = {};
+      if (document.getElementById('singlePostViewsBadge')) paths[currentPagePath()] = true;
+      var badges = document.querySelectorAll('[data-views-path]');
+      for (var i = 0; i < badges.length; i++) paths[badges[i].getAttribute('data-views-path')] = true;
+      return pdGet('/views?paths=' + encodeURIComponent(Object.keys(paths).join(','))).then(applyViews).catch(showBloggerTotal);
+    }
+    function visitorId() {
+      try {
+        var id = localStorage.getItem('pd_visitor');
+        if (!id) {
+          var bytes = crypto.getRandomValues(new Uint8Array(16));
+          id = Array.prototype.map.call(bytes, function(b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+          localStorage.setItem('pd_visitor', id);
+        }
+        return id;
+      } catch (e) { return ''; }
+    }
+    function countThisView() {
+      if (navigator.webdriver) return Promise.resolve();
+      return fetch(PD_NEWSROOM + '/api/public/hit', {
+        method: 'POST',
+        body: JSON.stringify({ path: currentPagePath(), visitor: visitorId() })
+      }).catch(function() {});
+    }
+    // Count only once the page is actually on screen, so background and preloaded tabs do not inflate numbers.
+    function whenVisible(fn) {
+      if (document.visibilityState === 'visible') { fn(); return; }
+      document.addEventListener('visibilitychange', function once() {
+        if (document.visibilityState !== 'visible') return;
+        document.removeEventListener('visibilitychange', once);
+        fn();
+      });
     }
 
     function buildShareUrls(title, url) {
@@ -5817,7 +5883,6 @@ body#layout .section {
       if (!meta || !linkEl) continue;
       var pUrl = linkEl.getAttribute('href') || window.location.href;
       var pTitle = (linkEl.textContent || '').trim();
-      var viewsTxt = getStableViews(pUrl);
       var urls = buildShareUrls(pTitle, pUrl);
 
       var dateSpan = meta.querySelector('span');
@@ -5826,7 +5891,7 @@ body#layout .section {
       meta.innerHTML =
         '<div class="card-meta-left">' +
           '<span>' + dateHtml + '</span>' +
-          '<span class="post-views-badge" title="कुल व्यूज">&#128065; ' + viewsTxt + '</span>' +
+          '<span class="post-views-badge" data-views-path="' + pdEscape(normalizePostKey(pUrl)) + '" hidden title="कुल व्यूज"></span>' +
         '</div>' +
         '<div class="card-share-icons" aria-label="शेयर करें">' +
           '<a class="card-share-btn cs-msg" href="' + urls.msg + '" target="_blank" rel="noopener noreferrer" title="Messenger पर शेयर करें">' + SHARE_ICONS.msg + '</a>' +
@@ -5840,12 +5905,22 @@ body#layout .section {
     }
 
     // Single post bottom-left views + bottom-right share links
-    var singleViewsNum = document.querySelector('#singlePostViewsBadge .post-views-num');
-    if (singleViewsNum) {
-      var canonEl = document.querySelector('link[rel="canonical"]');
-      var postKeySource = (canonEl && canonEl.href) ? canonEl.href : window.location.href;
-      singleViewsNum.textContent = getStableViews(postKeySource, true);
+    whenVisible(function() { countThisView().then(refreshViews); });
+    setInterval(function() { if (document.visibilityState === 'visible') refreshViews(); }, 30000);
+
+    // Reporter byline: published by the newsroom server at the end of the story, shown under the headline
+    var byline = document.querySelector('.article-content .pd-byline');
+    var bylineSlot = document.querySelector('.article-meta > span');
+    if (byline && bylineSlot) {
+      bylineSlot.innerHTML = '&#9997; ' + byline.innerHTML.replace(/^\s*रिपोर्ट:\s*/, '');
+      byline.parentNode.removeChild(byline);
     }
+
+    var loginLink = document.getElementById('pdNewsroomLink');
+    if (loginLink) loginLink.href = PD_NEWSROOM + '/';
+    var pushLink = document.getElementById('pdPushSettingsLink');
+    if (pushLink) pushLink.href = PD_NEWSROOM + '/subscribe.html';
+
     var singleShareBar = document.querySelector('.article-bottom-bar .share-bar');
     if (singleShareBar) {
       var sUrl = singleShareBar.getAttribute('data-post-url') || window.location.href;
@@ -5872,142 +5947,48 @@ body#layout .section {
     document.body.appendChild(feedScript);
   })();
 
-    // 16. Push Notification Opt-In Popup (on site load & link clicks)
+    // 16. Push Notification Opt-In Prompt
+    // Blogger cannot host the service worker that push needs, so the subscription itself is
+    // completed in a small window on the newsroom server, which reports back here.
     (function() {
-      var backdrop = document.getElementById('pdPushBackdrop');
+      var card = document.getElementById('pdPushBackdrop');
       var allowBtn = document.getElementById('pdPushAllowBtn');
       var laterBtn = document.getElementById('pdPushLaterBtn');
-      var statusEl = document.getElementById('pdPushStatus');
-      if (!backdrop || !allowBtn || !laterBtn) return;
+      if (!card || !allowBtn || !laterBtn) return;
+      var doneKey = 'pd_push_state_v2';
+      var snoozeKey = 'pd_push_snooze_v2';
 
-      var pendingHref = '';
-      var pendingTarget = '';
-      var prefKey = 'pd_push_choice_v1';
-      var snoozeKey = 'pd_push_snooze_until';
-
-      function getSavedChoice() {
-        try { return localStorage.getItem(prefKey) || ''; } catch (e) { return ''; }
+      function read(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+      function write(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+      function toggle(open) {
+        card.classList.toggle('is-open', open);
+        card.setAttribute('aria-hidden', open ? 'false' : 'true');
       }
+      function snooze(days) { write(snoozeKey, String(Date.now() + days * 86400000)); }
 
-      function isSnoozed() {
-        try {
-          var until = parseInt(localStorage.getItem(snoozeKey) || '0', 10) || 0;
-          return Date.now() < until;
-        } catch (e) { return false; }
-      }
-
-      function openPushPopup(href, target) {
-        if (getSavedChoice() === 'granted') return false;
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          try { localStorage.setItem(prefKey, 'granted'); } catch (e) {}
-          return false;
-        }
-        pendingHref = href || '';
-        pendingTarget = target || '';
-        if (statusEl) statusEl.textContent = '';
-        backdrop.classList.add('is-open');
-        backdrop.setAttribute('aria-hidden', 'false');
-        return true;
-      }
-
-      function closePushPopup(navigatePending) {
-        backdrop.classList.remove('is-open');
-        backdrop.setAttribute('aria-hidden', 'true');
-        var href = pendingHref;
-        var target = pendingTarget;
-        pendingHref = '';
-        pendingTarget = '';
-        if (navigatePending && href) {
-          if (target === '_blank') {
-            window.open(href, '_blank', 'noopener,noreferrer');
-          } else {
-            window.location.href = href;
-          }
-        }
-      }
-
+      window.addEventListener('message', function(e) {
+        if (e.origin !== PD_NEWSROOM || !e.data || e.data.type !== 'pd-push') return;
+        write(doneKey, e.data.state === 'on' || e.data.state === 'blocked' ? e.data.state : '');
+        if (e.data.state === 'off') snooze(30);
+        toggle(false);
+      });
       allowBtn.addEventListener('click', function() {
-        try { localStorage.setItem(prefKey, 'granted'); } catch (e) {}
-        if (typeof Notification === 'undefined') {
-          if (statusEl) statusEl.textContent = 'इस ब्राउज़र में पुश नोटिफिकेशन उपलब्ध नहीं है।';
-          setTimeout(function() { closePushPopup(true); }, 700);
-          return;
-        }
-        if (Notification.permission === 'granted') {
-          closePushPopup(true);
-          return;
-        }
-        Notification.requestPermission().then(function(perm) {
-          try { localStorage.setItem(prefKey, perm); } catch (e) {}
-          if (perm === 'granted') {
-            try {
-              new Notification('पलामू दुनिया', {
-                body: 'पुश नोटिफिकेशन चालू हो गए हैं।'
-              });
-            } catch (e) {}
-            closePushPopup(true);
-          } else {
-            if (statusEl) statusEl.textContent = 'ब्राउज़र में अनुमति बंद है। आप बाद में सेटिंग्स से बदल सकते हैं।';
-            setTimeout(function() { closePushPopup(true); }, 1100);
-          }
-        }).catch(function() {
-          closePushPopup(true);
-        });
+        var banner = document.getElementById('districtWaBanner');
+        var label = banner ? banner.getAttribute('data-label') : '';
+        var url = PD_NEWSROOM + '/subscribe.html' + (label ? '?label=' + encodeURIComponent(label) : '');
+        snooze(2);
+        toggle(false);
+        if (!window.open(url, 'pdpush', 'width=460,height=720')) window.location.href = url;
       });
+      laterBtn.addEventListener('click', function() { snooze(7); toggle(false); });
 
-      laterBtn.addEventListener('click', function() {
-        try {
-          localStorage.setItem(prefKey, 'later');
-          localStorage.setItem(snoozeKey, String(Date.now() + 6 * 60 * 60 * 1000));
-        } catch (e) {}
-        closePushPopup(true);
-      });
-
-      backdrop.addEventListener('click', function(e) {
-        if (e.target === backdrop) {
-          closePushPopup(false);
-        }
-      });
-
-      // Open on site load if not already granted or snoozed
-      if (!isSnoozed()) {
-        setTimeout(function() {
-          openPushPopup('', '');
-        }, 900);
+      if (!read(doneKey) && Date.now() > (parseInt(read(snoozeKey), 10) || 0)) {
+        setTimeout(function() { toggle(true); }, 5000);
       }
-
-      // Also prompt when clicking any link if user hasn't granted permission yet
-      document.addEventListener('click', function(e) {
-        var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-        if (!a) return;
-        var href = a.getAttribute('href') || '';
-        if (!href || href.charAt(0) === '#' || href.indexOf('javascript:') === 0 || href.indexOf('tel:') === 0 || href.indexOf('mailto:') === 0) return;
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        if (getSavedChoice() === 'granted') return;
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') return;
-        if (backdrop.classList.contains('is-open')) return;
-
-        e.preventDefault();
-        openPushPopup(a.href, a.getAttribute('target') || '');
-      });
     })();
 
   //]]>
   </script>
-
-  <!-- Push Notification Opt-In Popup -->
-  <div aria-hidden='true' aria-labelledby='pdPushTitle' aria-modal='true' class='pd-push-backdrop' id='pdPushBackdrop' role='dialog'>
-    <div class='pd-push-modal'>
-      <div class='pd-push-icon'>&#128276;</div>
-      <h3 class='pd-push-title' id='pdPushTitle'>ताज़ा खबरें तुरंत पाएं</h3>
-      <p class='pd-push-desc'>क्या आप पलामू, गढ़वा, लातेहार और झारखंड की ब्रेकिंग न्यूज़ के लिए पुश नोटिफिकेशन चालू करना चाहते हैं?</p>
-      <div class='pd-push-actions'>
-        <button class='pd-push-btn pd-push-allow' id='pdPushAllowBtn' type='button'>अनुमति दें</button>
-        <button class='pd-push-btn pd-push-later' id='pdPushLaterBtn' type='button'>बाद में</button>
-      </div>
-      <div class='pd-push-status' id='pdPushStatus'/>
-    </div>
-  </div>
 
 </body>
 </html>

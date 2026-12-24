@@ -1,0 +1,15 @@
+services:
+  newsroom:
+    build: ./server
+    env_file: ./server/.env
+    volumes: ["newsroom-data:/data"]
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    command: caddy reverse-proxy --from ${NEWSROOM_HOST:-newsroom.palamuduniya.com} --to newsroom:3000
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy-data:/data"]
+    restart: unless-stopped
+volumes:
+  newsroom-data:
+  caddy-data:
